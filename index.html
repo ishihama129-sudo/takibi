@@ -1203,7 +1203,7 @@ aside small{color:#8a5a14!important}
 /* v36: UI refresh layer. Original scenario, rules and character data are untouched. */
 (function(){
 'use strict';
-var VERSION36='0.55';
+var VERSION36='0.56';
 var baseline36=null, baselineWeek36=null, encounters36={}, loveTrack36={}, reasonTrack36={}, introDone38=false;
 var routeHint36=[
  '帰宅の帰り道や、イオソの茶葉売場で見かけることがある',
@@ -2022,7 +2022,7 @@ function setupConn54(conn,role){
     if(m.type==='hello'){online54.oppName=m.name;
       setStatus54('接続しました！ 相手：'+m.name+'。二人とも「はじめから」を押してください（参加人数は2人固定）。');
       if(players[1])players[1].name=m.name;}
-    if(m.type==='plans'){online54.oppPlans=m.plans;online54.oppState=m.state;tryResume54();}
+    if(m.type==='plans'){online54.oppPlans=m.plans;online54.oppState=m.state;online54.oppWeek=m.week;tryResume54();}
     if(m.type==='targets'){try{targets29=new Set(m.targets)}catch(e){}}
   });
   conn.on('close',function(){setStatus54('相手との接続が切れました。');hideWait54();});
@@ -2058,7 +2058,7 @@ function showWait54(t){
 function hideWait54(){var el=document.getElementById('wait54');if(el)el.remove()}
 var step54=step;
 function tryResume54(){
-  if(!online54||!online54.waiting||!online54.oppPlans)return;
+  if(!online54||!online54.waiting||!online54.oppPlans||online54.oppWeek!==online54.syncedWeek)return;
   online54.waiting=false; hideWait54();
   if(online54.oppState&&players[1]){
     var nm=players[1].name; players[1]=online54.oppState; players[1].name=nm;
@@ -2070,7 +2070,8 @@ step=function(){
     var wk=+week[0];
     if(online54.syncedWeek!==wk){
       online54.syncedWeek=wk;
-      online54.conn.send({type:'plans',plans:plans,state:players[0]});
+      if(online54.oppWeek!==wk){online54.oppPlans=null;online54.oppState=null;}
+      online54.conn.send({type:'plans',week:wk,plans:plans,state:players[0]});
       if(!online54.oppPlans){
         online54.waiting=true;
         showWait54('相手（'+online54.oppName+'）の予定を待っています…');
@@ -2155,7 +2156,7 @@ function connect55(code,role){
     var myTopic='takibi-north/'+code+'/'+role;
     var oppTopic='takibi-north/'+code+'/'+(role==='host'?'guest':'host');
     var conn={send:function(m){client.publish(oppTopic,JSON.stringify(m))}};
-    online54={role:role,conn:conn,oppName:'相手',oppPlans:null,oppState:null,syncedWeek:null,waiting:false,connected:false};
+    online54={role:role,code:code,conn:conn,oppName:'相手',oppPlans:null,oppState:null,oppWeek:null,syncedWeek:null,waiting:false,connected:false};
     client.on('connect',function(){
       client.subscribe(myTopic);
       if(role==='host')setStatus54('部屋番号 '+code+' で待っています。相手に番号を伝えてください。');
@@ -2177,7 +2178,7 @@ function connect55(code,role){
           conn.send({type:'hello',name:myName54()});
         }
       }
-      if(m.type==='plans'){online54.oppPlans=m.plans;online54.oppState=m.state;tryResume54();}
+      if(m.type==='plans'){online54.oppPlans=m.plans;online54.oppState=m.state;online54.oppWeek=m.week;tryResume54();}
       if(m.type==='targets'){try{targets29=new Set(m.targets)}catch(e){}}
     });
     client.on('error',function(e){setStatus54('接続エラーが発生しました。もう一度試してください。')});
@@ -2192,6 +2193,67 @@ window.join54=function(){
   var code=(document.getElementById('room54').value||'').trim();
   if(!/^\d{4}$/.test(code)){setStatus54('4桁の数字を入れてください。');return}
   connect55(code,'guest');
+};
+
+
+/* ---------- v56: オンライン同期の是正 ----------
+   - 2週目以降も相手の新しい予定を待つ（週キーで判定）
+   - 攻略対象・会える日・競合ルーレットを部屋番号から決定し、
+     2人の画面で同じ結果になるようにする */
+function seed56(str){
+  var h=2166136261;
+  for(var i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}
+  return (h>>>0)/4294967296;
+}
+function rng56(str){
+  var a=Math.floor(seed56(str)*4294967296);
+  return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+}
+/* 攻略対象：部屋番号で決める（ホスト送信待ちの競合をなくす） */
+var start56=start;
+start=function(){
+  var r=start56();
+  if(online54&&online54.code){
+    targets29=new Set([Math.floor(seed56('target:'+online54.code)*5)]);
+  }
+  return r;
+};
+/* 会える日：その週の最初のplanner表示だけ、部屋番号＋週で決める */
+var planner56=planner, availWeek56=null;
+planner=function(){
+  if(online54&&online54.code&&typeof week!=='undefined'&&week.length){
+    var wk=+week[0];
+    if(availWeek56!==wk){
+      availWeek56=wk;
+      var orig=Math.random;
+      Math.random=rng56('avail:'+online54.code+':'+wk);
+      try{return planner56()}finally{Math.random=orig}
+    }
+  }
+  return planner56();
+};
+/* 競合ルーレット：ホスト／ゲストの順で割合を並べ、
+   部屋番号＋日付＋ヒロインで決まる同じ抽選を両画面で行う */
+var roulette56=roulette;
+roulette=function(ids,g){
+  if(!online54||!online54.code||confession49||ids.length!==2)return roulette56(ids,g);
+  var local=ids.slice();
+  var canon=online54.role==='host'?[0,1]:[1,0]; /* [ホストのローカル番号, ゲストのローカル番号] */
+  var weights=canon.map(function(i){
+    return Math.max(1,players[i].s.reduce(function(a,b){return a+b},0)+players[i].h[g]);
+  });
+  var total=weights[0]+weights[1];
+  var dayKey=(typeof d!=='undefined'&&d)?+d:0;
+  var r=seed56('roulette:'+online54.code+':'+dayKey+':'+g)*total;
+  var winnerCanon=r<weights[0]?0:1;
+  var winner=canon[winnerCanon];
+  var s=players[winner].s, low=s.indexOf(Math.min.apply(null,s));
+  stat(players[winner],low,1);
+  if(local.includes(0)){
+    var localWeights=local.map(function(i){return weights[canon.indexOf(i)]});
+    showRoulette49(local,g,localWeights,winner,['学力','魅力','勇気'][low]);
+  }
+  return winner;
 };
 
 </script>
