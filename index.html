@@ -1203,7 +1203,7 @@ aside small{color:#8a5a14!important}
 /* v36: UI refresh layer. Original scenario, rules and character data are untouched. */
 (function(){
 'use strict';
-var VERSION36='0.54';
+var VERSION36='0.55';
 var baseline36=null, baselineWeek36=null, encounters36={}, loveTrack36={}, reasonTrack36={}, introDone38=false;
 var routeHint36=[
  '帰宅の帰り道や、イオソの茶葉売場で見かけることがある',
@@ -2136,5 +2136,62 @@ start=function(){
   return r;
 };
 if(document.querySelector('.titleScreen'))title7();
+
+/* ---------- v55: オンライン通信を中継サーバー経由に変更 ----------
+   WebRTC直接接続は環境によってつながらないため、
+   WebSocket中継（MQTT公開ブローカー）で予定を交換する。 */
+function loadMqtt55(cb){
+  if(window.mqtt)return cb();
+  var s=document.createElement('script');
+  s.src='https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';
+  s.onload=cb;
+  s.onerror=function(){setStatus54('接続ライブラリを読み込めませんでした。ネット接続を確認してください。')};
+  document.head.appendChild(s);
+}
+function connect55(code,role){
+  loadMqtt55(function(){
+    setStatus54(role==='host'?'部屋を作っています…':'部屋 '+code+' に入っています…');
+    var client=mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+    var myTopic='takibi-north/'+code+'/'+role;
+    var oppTopic='takibi-north/'+code+'/'+(role==='host'?'guest':'host');
+    var conn={send:function(m){client.publish(oppTopic,JSON.stringify(m))}};
+    online54={role:role,conn:conn,oppName:'相手',oppPlans:null,oppState:null,syncedWeek:null,waiting:false,connected:false};
+    client.on('connect',function(){
+      client.subscribe(myTopic);
+      if(role==='host')setStatus54('部屋番号 '+code+' で待っています。相手に番号を伝えてください。');
+      var hello=function(){conn.send({type:'hello',name:myName54()})};
+      hello();
+      online54.helloTimer=setInterval(function(){
+        if(online54&&online54.connected){clearInterval(online54.helloTimer);return}
+        hello();
+      },2000);
+    });
+    client.on('message',function(topic,payload){
+      var m; try{m=JSON.parse(payload.toString())}catch(e){return}
+      if(!m||!m.type)return;
+      if(m.type==='hello'){
+        if(!online54.connected){
+          online54.connected=true; online54.oppName=m.name;
+          setStatus54('接続しました！ 相手：'+m.name+'。二人とも「はじめから」を押してください（参加人数は2人固定）。');
+          if(typeof players!=='undefined'&&players[1])players[1].name=m.name;
+          conn.send({type:'hello',name:myName54()});
+        }
+      }
+      if(m.type==='plans'){online54.oppPlans=m.plans;online54.oppState=m.state;tryResume54();}
+      if(m.type==='targets'){try{targets29=new Set(m.targets)}catch(e){}}
+    });
+    client.on('error',function(e){setStatus54('接続エラーが発生しました。もう一度試してください。')});
+  });
+}
+window.host54=function(){
+  var code=(document.getElementById('room54').value||'').trim();
+  if(!/^\d{4}$/.test(code)){setStatus54('4桁の数字を入れてください。');return}
+  connect55(code,'host');
+};
+window.join54=function(){
+  var code=(document.getElementById('room54').value||'').trim();
+  if(!/^\d{4}$/.test(code)){setStatus54('4桁の数字を入れてください。');return}
+  connect55(code,'guest');
+};
 
 </script>
